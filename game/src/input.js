@@ -1,8 +1,9 @@
 // Keyboard and mouse for the Posthorn. Arrow keys (or WASD) fly the plane,
 // Shift/Ctrl work the throttle, G drops the gear, and dragging the mouse
-// steers like a stick for pilots who prefer it. P pauses, M mutes, Enter
-// starts and restarts. The module only reports intent — flight-model.js
-// decides what the aeroplane does with it.
+// steers like a stick for pilots who prefer it. On the title screen Q/E
+// leaf through the 36-route catalogue and F cycles the three refits.
+// P pauses, M mutes, Enter starts and restarts. The module only reports
+// intent — flight-model.js decides what the aeroplane does with it.
 
 export function createInput(canvas, hooks) {
   const keys = new Set();
@@ -22,6 +23,12 @@ export function createInput(canvas, hooks) {
     if (event.repeat) return;
     keys.add(event.code);
     if (event.code === 'KeyG') state.gearQueued = true;
+    if (event.code === 'KeyQ') hooks.onSelectRoute?.(-1);
+    if (event.code === 'KeyE') hooks.onSelectRoute?.(1);
+    if (event.code === 'KeyF') hooks.onSelectRefit?.();
+    if (event.code === 'Digit1') hooks.onSelectRefit?.(0);
+    if (event.code === 'Digit2') hooks.onSelectRefit?.(1);
+    if (event.code === 'Digit3') hooks.onSelectRefit?.(2);
     if (event.code === 'KeyR') hooks.onRestart();
     if (event.code === 'KeyP' || event.code === 'Escape') hooks.onPause();
     if (event.code === 'KeyM') hooks.onMute();

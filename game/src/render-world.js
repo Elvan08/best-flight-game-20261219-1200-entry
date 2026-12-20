@@ -6,7 +6,7 @@
 // same analytic terrain the flight model collides with.
 
 import { PALETTE, RUNWAY, WORLD, clamp, degToRad, headingVector, rightVector, wrapAngle } from './config.js';
-import { RINGS, ringFacing } from './rings-route.js';
+import { ringFacing } from './rings-route.js';
 import { makeRng, range, valueNoise } from './random.js';
 
 /**
@@ -101,7 +101,42 @@ export function drawWorld(ctx, view) {
   drawRings(ctx, view, cam);
   drawBirds(ctx, view, cam, time);
   drawClouds(ctx, view, cam);
+  drawWeather(ctx, view);
   return cam;
+}
+
+/**
+ * The route's weather made visible: sea fog washes the world pale and
+ * shortens the view, squall/storm rain streaks past the camera. Driven
+ * by the same catalogue numbers that scale the wind in flight-model.js.
+ */
+function drawWeather(ctx, view) {
+  const { width, height, route, time } = view;
+  const weather = route.def.weather;
+  if (weather.fog > 0) {
+    const grad = ctx.createLinearGradient(0, height * 0.25, 0, height);
+    grad.addColorStop(0, `rgba(226, 216, 222, ${weather.fog * 0.35})`);
+    grad.addColorStop(1, `rgba(214, 204, 214, ${weather.fog * 0.72})`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (weather.rain > 0) {
+    ctx.strokeStyle = `rgba(205, 225, 245, ${0.16 + weather.rain * 0.3})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    const drops = Math.round(90 * weather.rain);
+    for (let i = 0; i < drops; i += 1) {
+      // Deterministic streak field scrolling with the clock.
+      const seedX = ((i * 2654435761) >>> 0) % 1000 / 1000;
+      const seedY = ((i * 40503) >>> 0) % 1000 / 1000;
+      const x = ((seedX + time * 0.13) % 1) * (width + 80) - 40;
+      const y = ((seedY + time * 0.85) % 1) * (height + 60) - 30;
+      ctx.moveTo(x, y);
+      // Rain slants with the actual wind the flight model is applying.
+      ctx.lineTo(x - 7 + (view.plane.wind?.x ?? 0) * 1.6, y + 22);
+    }
+    ctx.stroke();
+  }
 }
 
 function drawSky(ctx, view, cam) {
@@ -462,8 +497,8 @@ function polygon(ctx, points, fill) {
 function drawRings(ctx, view, cam) {
   const { route, plane, time } = view;
   // Draw far rings first so the active one always sits on top.
-  const order = RINGS.map((ring, index) => ({ ring, index, dist: Math.hypot(ring.x - plane.x, ring.y - plane.y) }))
-    .filter((entry) => entry.dist < WORLD.viewRange)
+  const order = route.rings.map((ring, index) => ({ ring, index, dist: Math.hypot(ring.x - plane.x, ring.y - plane.y) }))
+    .filter((entry) => entry.dist < WORLD.viewRange * route.def.weather.visibility + 900)
     .sort((a, b) => b.dist - a.dist);
 
   for (const { ring, index } of order) {
@@ -473,7 +508,7 @@ function drawRings(ctx, view, cam) {
     const flashAge = flash ? time - flash.at : Infinity;
     if (!isActive && !isNext && flashAge > 2.4) continue;
 
-    const facing = ringFacing(index);
+    const facing = ringFacing(route, index);
     const right = rightVector(facing);
     const radius = 58;
     const points = [];

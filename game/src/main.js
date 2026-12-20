@@ -1,14 +1,16 @@
-// DAWNPOST — Letters Over the Shattered Isles.
-// The game loop and state machine: title (autopilot demo behind the
-// lettering), flying the mail run, paused, and the postmaster's verdict.
-// Rendering is chase-view canvas; physics is flight-model.js; every system
-// is its own module and this file only wires them together.
+// DAWNPOST — 36 Routes Over the Shattered Isles.
+// The game loop and state machine: title (catalogue selection over the
+// autopilot demo), flying the chosen mail route in its weather and refit,
+// paused, and the postmaster's verdict with its S–E grade. Rendering is
+// chase-view canvas; physics is flight-model.js; every system is its own
+// module and this file only wires them together.
 
 import { PALETTE, RUN } from './config.js';
+import { REFITS, ROUTES, fuelFor, gradeFor, maxScoreFor } from './catalog.js';
 import { seedFromUrl } from './random.js';
 import { buildIsles } from './isles-terrain.js';
 import { createPlane, stepPlane } from './flight-model.js';
-import { RINGS, checkRing, createRoute } from './rings-route.js';
+import { checkRing, createRoute } from './rings-route.js';
 import { judgeTouchdown, postmasterVerdict } from './landing.js';
 import { autopilotInput } from './autopilot.js';
 import { buildSky, drawWorld } from './render-world.js';
@@ -31,8 +33,10 @@ const game = {
   seed,
   isles: buildIsles(seed),
   sky: buildSky(seed),
-  plane: createPlane(),
-  route: createRoute(),
+  routeIndex: 0, // catalogue selection: route 1, the classic dawn run
+  refitIndex: 0, // Posthorn Standard
+  plane: null,
+  route: null,
   mode: 'title', // title | flying | paused | ended
   time: 0,
   elapsed: 0,
@@ -41,6 +45,20 @@ const game = {
   width: 1280,
   height: 720,
 };
+
+/** The catalogue route + refit currently selected on the title screen. */
+function selection() {
+  return { def: ROUTES[game.routeIndex], refit: REFITS[game.refitIndex] };
+}
+
+/** Fresh plane + route state for the current selection, fuel loaded. */
+function resetFlight() {
+  const { def, refit } = selection();
+  game.plane = createPlane(refit, fuelFor(def, refit));
+  game.route = createRoute(def);
+  game.elapsed = 0;
+}
+resetFlight();
 
 const audio = createAudio();
 let wheelThrottle = 0;
@@ -51,22 +69,28 @@ function announce(text, colour) {
 }
 
 function startRun() {
-  game.plane = createPlane();
-  game.route = createRoute();
-  game.elapsed = 0;
+  resetFlight();
   game.result = null;
   game.mode = 'flying';
-  announce('✉ Dawn post away — ring 1 over Brinewick', PALETTE.ringActive);
+  const { def } = selection();
+  announce(
+    `✉ Route ${def.number} away — first letter for ${def.rings[0].stop} · ${def.weather.name}`,
+    PALETTE.ringActive,
+  );
 }
 
 function finishRun(touch) {
   const judged = judgeTouchdown(touch);
+  const { def, refit } = selection();
   const delivered = game.route.delivered;
-  const allHome = delivered === RINGS.length;
+  const totalStops = def.rings.length;
+  const allHome = delivered === totalStops;
   const fuelBonus = judged.survivable ? Math.round(game.plane.fuel) * RUN.fuelBonusPerUnit : 0;
   const timeBonus = judged.survivable && allHome
-    ? Math.max(0, Math.round((RUN.parTime - game.elapsed) * 2))
+    ? Math.max(0, Math.round((def.parTime - game.elapsed) * 2))
     : 0;
+  const total = game.route.score + judged.score + fuelBonus + timeBonus;
+  const grade = gradeFor(total / maxScoreFor(def), judged.survivable);
   const mins = Math.floor(game.elapsed / 60);
   const secs = Math.floor(game.elapsed % 60);
   game.result = {
@@ -74,18 +98,23 @@ function finishRun(touch) {
       ? 'The post did not get through'
       : allHome
         ? 'All letters home!'
-        : `${delivered} of ${RINGS.length} letters home`,
-    verdict: postmasterVerdict(judged.rating, delivered, RINGS.length),
+        : `${delivered} of ${totalStops} letters home`,
+    verdict: postmasterVerdict(judged.rating, delivered, totalStops),
     rating: judged.rating,
     reasons: judged.reasons,
     delivered,
+    totalStops,
+    routeLine: `Route ${def.number} · ${def.name} · ${def.weather.name} · ${refit.name}`,
+    grade: grade.grade,
+    gradeTitle: grade.title,
     ringScore: game.route.score,
     landingScore: judged.score,
     fuelLeft: game.plane.fuel,
     fuelBonus,
     timeText: `${mins}:${String(secs).padStart(2, '0')}`,
+    parText: `${Math.floor(def.parTime / 60)}:${String(def.parTime % 60).padStart(2, '0')}`,
     timeBonus,
-    total: game.route.score + judged.score + fuelBonus + timeBonus,
+    total,
   };
   game.mode = 'ended';
   if (judged.survivable && allHome) audio.fanfare();
@@ -114,6 +143,16 @@ const input = createInput(canvas, {
   onWheelThrottle(delta) {
     wheelThrottle += delta;
   },
+  onSelectRoute(delta) {
+    if (game.mode !== 'title' && game.mode !== 'ended') return;
+    game.routeIndex = (game.routeIndex + delta + ROUTES.length) % ROUTES.length;
+    if (game.mode === 'title') resetFlight();
+  },
+  onSelectRefit(index) {
+    if (game.mode !== 'title' && game.mode !== 'ended') return;
+    game.refitIndex = index ?? (game.refitIndex + 1) % REFITS.length;
+    if (game.mode === 'title') resetFlight();
+  },
 });
 canvas.addEventListener('pointerdown', () => {
   audio.unlock();
@@ -140,14 +179,12 @@ let lastTimestamp = performance.now();
 function simulate(dt) {
   game.time += dt;
   if (game.mode === 'title') {
-    // Demo flight behind the title: the autopilot flies the real route.
+    // Demo flight behind the title: the autopilot flies the selected
+    // catalogue route, in its weather, in the selected refit.
     const demo = autopilotInput(game.plane, game.route);
-    stepPlane(game.plane, demo, dt, { isles: game.isles, seed });
+    stepPlane(game.plane, demo, dt, { isles: game.isles, seed, weather: game.route.def.weather });
     checkRing(game.route, game.plane, game.time);
-    if (game.route.delivered >= 2 || game.plane.alt < 60) {
-      game.plane = createPlane();
-      game.route = createRoute();
-    }
+    if (game.route.delivered >= 2 || game.plane.alt < 60) resetFlight();
     return;
   }
   if (game.mode !== 'flying') return;
@@ -159,7 +196,9 @@ function simulate(dt) {
     wheelThrottle = 0;
   }
   const wasGear = game.plane.gearDown;
-  const events = stepPlane(game.plane, controls, dt, { isles: game.isles, seed });
+  const events = stepPlane(game.plane, controls, dt, {
+    isles: game.isles, seed, weather: game.route.def.weather,
+  });
   if (game.plane.gearDown !== wasGear) {
     audio.gear();
     announce(game.plane.gearDown ? 'Gear down — three greens' : 'Gear up', PALETTE.hudText);
@@ -169,11 +208,12 @@ function simulate(dt) {
   const delivery = checkRing(game.route, game.plane, game.time);
   if (delivery) {
     audio.ring(delivery.centred);
-    if (game.route.delivered === RINGS.length) {
+    if (game.route.delivered === game.route.rings.length) {
       announce('✉ All delivered — land east on the home strip', PALETTE.hudGood);
     } else {
       announce(
-        `✉ ${delivery.note}  +${delivery.points}${delivery.centred ? '  CENTRED!' : ''}`,
+        `✉ ${delivery.note}  +${delivery.points}${delivery.centred ? '  CENTRED!' : ''}`
+        + (delivery.nextStop ? `  → ${delivery.nextStop}` : ''),
         delivery.centred ? PALETTE.hudGood : PALETTE.ringActive,
       );
     }
@@ -231,6 +271,7 @@ function frame(now) {
     message: game.message,
     result: game.result,
     mode: game.mode,
+    selection: selection(),
     // On the verdict screen the plane slides left of the panel, still
     // rolling out on the strip in frame.
     planeOffsetX: game.mode === 'ended' ? -game.width * 0.235 : 0,

@@ -6,7 +6,7 @@
 // are visibly ON, not decoration.
 
 import { PALETTE, clamp, radToDeg, toFeet, toFpm, toKnots, wrapAngle } from './config.js';
-import { RINGS, ringGuidance } from './rings-route.js';
+import { ringGuidance } from './rings-route.js';
 import { heightAboveGround } from './flight-model.js';
 import { roundRect } from './render-world.js';
 
@@ -82,7 +82,7 @@ export function drawHud(ctx, view) {
   if (plane.stalled) warnings.push({ text: '⚠ STALL', colour: PALETTE.hudBad });
   if (plane.fuel <= 0) warnings.push({ text: 'FUEL EMPTY — GLIDE HOME', colour: PALETTE.hudBad });
   else if (plane.fuel < 18) warnings.push({ text: 'LOW FUEL', colour: PALETTE.hudWarn });
-  if (!plane.gearDown && route.delivered === RINGS.length && plane.alt < 260) {
+  if (!plane.gearDown && route.delivered === route.rings.length && plane.alt < 260) {
     warnings.push({ text: 'GEAR UP — PRESS G', colour: PALETTE.hudWarn });
   }
   warnings.forEach((warning, i) => {
@@ -223,7 +223,7 @@ function drawEnginePanel(ctx, view, s) {
   label(ctx, 'FUEL', x + 36 * s, y + 22 * s, 13 * s, PALETTE.hudDim, 'left');
   value(ctx, `${Math.ceil(plane.fuel)}`, x + w - 18 * s, y + 22 * s, 20 * s,
     plane.fuel < 18 ? PALETTE.hudBad : PALETTE.hudText, 'right');
-  bar(ctx, x + 16 * s, y + 38 * s, w - 32 * s, 15 * s, plane.fuel / 100,
+  bar(ctx, x + 16 * s, y + 38 * s, w - 32 * s, 15 * s, plane.fuel / (plane.fuelMax || 100),
     plane.fuel < 18 ? PALETTE.hudBad : plane.fuel < 38 ? PALETTE.hudWarn : PALETTE.hudGood);
 
   label(ctx, 'THROTTLE', x + 36 * s, y + 72 * s, 13 * s, PALETTE.hudDim, 'left');
@@ -233,8 +233,8 @@ function drawEnginePanel(ctx, view, s) {
   // Wind: arrow + knots, amber when a gust is shoving.
   const wind = plane.wind || { x: 0, y: 0, strength: 0, gusting: false };
   const windKt = Math.round(toKnots(wind.strength));
-  label(ctx, 'WIND', x + 36 * s, y + 124 * s, 13 * s, PALETTE.hudDim, 'left');
-  const ax = x + 108 * s;
+  label(ctx, (plane.weather?.name ?? 'WIND').toUpperCase(), x + 16 * s, y + 124 * s, 11.5 * s, PALETTE.hudDim, 'left');
+  const ax = x + 126 * s;
   const ay = y + 124 * s;
   const relWind = wrapAngle(Math.atan2(wind.x, wind.y) - plane.heading);
   ctx.save();
@@ -281,23 +281,24 @@ function drawMailPanel(ctx, view, s) {
   const h = 150 * s;
   panel(ctx, x, y, w, h);
 
-  label(ctx, 'LETTERS', x + 18 * s, y + 24 * s, 13 * s, PALETTE.hudDim, 'left');
-  value(ctx, `${route.delivered}/${RINGS.length}`, x + w - 18 * s, y + 24 * s, 26 * s, PALETTE.hudText, 'right');
-  // Envelope pips.
-  for (let i = 0; i < RINGS.length; i += 1) {
-    const ex = x + 20 * s + i * 26 * s;
+  label(ctx, `LETTERS · ROUTE ${route.def.number}`, x + 18 * s, y + 24 * s, 13 * s, PALETTE.hudDim, 'left');
+  value(ctx, `${route.delivered}/${route.rings.length}`, x + w - 18 * s, y + 24 * s, 26 * s, PALETTE.hudText, 'right');
+  // Envelope pips, sized to however many letters this route carries.
+  const pipW = Math.min(20, (w / s - 44) / route.rings.length - 5);
+  for (let i = 0; i < route.rings.length; i += 1) {
+    const ex = x + 20 * s + i * (pipW + 5) * s;
     const ey = y + 52 * s;
     const done = i < route.delivered;
     const active = i === route.activeIndex;
     ctx.fillStyle = done ? PALETTE.hudGood : active ? PALETTE.ringActive : 'rgba(157, 184, 201, 0.35)';
-    roundRect(ctx, ex, ey, 20 * s, 14 * s, 2.5 * s);
+    roundRect(ctx, ex, ey, pipW * s, 14 * s, 2.5 * s);
     ctx.fill();
     ctx.strokeStyle = 'rgba(12, 22, 38, 0.65)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(ex, ey);
-    ctx.lineTo(ex + 10 * s, ey + 8 * s);
-    ctx.lineTo(ex + 20 * s, ey);
+    ctx.lineTo(ex + pipW * s / 2, ey + 8 * s);
+    ctx.lineTo(ex + pipW * s, ey);
     ctx.stroke();
   }
 
@@ -397,7 +398,7 @@ function drawGuidance(ctx, view, s) {
       ? `${(guidance.distance / 1000).toFixed(1)} KM`
       : `${Math.round(guidance.distance)} M`;
     const altText = `${guidance.altitudeDelta >= 0 ? '▲' : '▼'} ${Math.abs(Math.round(toFeet(guidance.altitudeDelta)))} FT`;
-    const text = `✉ ${route.activeIndex + 1}  ·  ${distText}  ·  ${altText}`;
+    const text = `✉ ${route.activeIndex + 1}/${route.rings.length} ${guidance.ring.stop}  ·  ${distText}  ·  ${altText}`;
     ctx.font = `800 ${19 * s}px ${FONT}`;
     const w = ctx.measureText(text).width + 44 * s;
     panel(ctx, cx - w / 2, height * 0.088, w, 40 * s);

@@ -5,7 +5,8 @@
 // HUD, same dawn — just deterministically posed. The staging code ships in
 // the game; it changes nothing unless the shot parameter is present.
 
-import { degToRad } from './config.js';
+import { bearingTo, degToRad } from './config.js';
+import { REFITS, ROUTES, fuelFor, gradeFor, maxScoreFor } from './catalog.js';
 import { createPlane, stepPlane } from './flight-model.js';
 import { createRoute } from './rings-route.js';
 import { autopilotInput } from './autopilot.js';
@@ -17,10 +18,23 @@ const STEP = 1 / 60;
 function settle(game, steps) {
   for (let i = 0; i < steps; i += 1) {
     const input = autopilotInput(game.plane, game.route);
-    stepPlane(game.plane, input, STEP, { isles: game.isles, seed: game.seed });
+    stepPlane(game.plane, input, STEP, {
+      isles: game.isles, seed: game.seed, weather: game.route.def.weather,
+    });
     game.elapsed += STEP;
     game.time += STEP;
   }
+}
+
+/** Point the game's catalogue selection at a route/refit and build state. */
+function select(game, routeIndex, refitIndex) {
+  game.routeIndex = routeIndex;
+  game.refitIndex = refitIndex;
+  const def = ROUTES[routeIndex];
+  const refit = REFITS[refitIndex];
+  game.plane = createPlane(refit, fuelFor(def, refit));
+  game.route = createRoute(def);
+  return { def, refit, plane: game.plane, route: game.route };
 }
 
 /**
@@ -29,10 +43,7 @@ function settle(game, steps) {
  * the autopilot settle the dynamics so bank, pitch and speed are honest.
  */
 export function stageShot(game, name) {
-  const plane = createPlane();
-  const route = createRoute();
-  game.plane = plane;
-  game.route = route;
+  let { plane, route } = select(game, 0, 0);
   game.message = null;
   game.result = null;
 
@@ -54,25 +65,29 @@ export function stageShot(game, name) {
   }
 
   if (name === 'rings') {
-    // Mid-route over Ternfall: three letters delivered, banking onto the
-    // fourth ring with the Widow's Tooth and Cinder Cay in frame.
+    // Mid-route on Route 15 (10 letters, Squall Line) in the Swift Courier
+    // refit: three delivered, banking through rain onto the Widow's Tooth
+    // ring — destination, weather and letter count all read on the HUD.
+    ({ plane, route } = select(game, 14, 1));
     game.mode = 'flying';
     route.activeIndex = 3;
     route.delivered = 3;
-    route.score = 1980;
-    plane.x = 880;
-    plane.y = 1010;
-    plane.alt = 428;
-    plane.heading = degToRad(96);
-    plane.speed = 57;
-    plane.throttle = 0.72;
-    plane.fuel = 71;
-    game.elapsed = 128;
-    game.time = 128;
-    game.message = { text: '✉ Ternfall gap — letter delivered!', until: game.time + 30 };
-    settle(game, 105);
-    // Keep the delivery banner up for the frame.
-    game.message = { text: '✉ Ternfall gap — letter delivered!', until: game.time + 30 };
+    route.score = 2790;
+    const prev = route.rings[2];
+    const ring = route.rings[3];
+    plane.x = prev.x + (ring.x - prev.x) * 0.52;
+    plane.y = prev.y + (ring.y - prev.y) * 0.52;
+    plane.alt = prev.alt + (ring.alt - prev.alt) * 0.52;
+    plane.heading = bearingTo(prev.x, prev.y, ring.x, ring.y);
+    plane.speed = 59;
+    plane.throttle = 0.74;
+    plane.fuel = 84;
+    game.elapsed = 141;
+    game.time = 141;
+    const banner = `✉ ${prev.stop} — letter delivered! Next: ${ring.stop}`;
+    game.message = { text: banner, until: game.time + 30 };
+    settle(game, 80);
+    game.message = { text: banner, until: game.time + 30 };
     return true;
   }
 
@@ -82,14 +97,14 @@ export function stageShot(game, name) {
     game.mode = 'flying';
     route.activeIndex = 8;
     route.delivered = 8;
-    route.score = 5210;
+    route.score = 6120;
     plane.x = -1380;
     plane.y = 26;
     plane.alt = 96;
     plane.heading = degToRad(90);
     plane.speed = 36;
     plane.throttle = 0.34;
-    plane.fuel = 34;
+    plane.fuel = 82;
     plane.gearDown = true;
     game.elapsed = 264;
     game.time = 264;
@@ -105,14 +120,14 @@ export function stageShot(game, name) {
     game.mode = 'ended';
     route.activeIndex = 8;
     route.delivered = 8;
-    route.score = 5380;
+    route.score = 6120;
     plane.x = 60;
     plane.y = 3;
     plane.alt = 15.6;
     plane.heading = degToRad(90);
     plane.speed = 13;
     plane.throttle = 0;
-    plane.fuel = 29;
+    plane.fuel = 74;
     plane.gearDown = true;
     plane.onGround = true;
     game.elapsed = 281;
@@ -123,19 +138,27 @@ export function stageShot(game, name) {
       onRunway: true, overWater: false,
     };
     const judged = judgeTouchdown(touch);
+    const timeBonus = Math.max(0, (route.def.parTime - game.elapsed) * 2);
+    const total = route.score + judged.score + Math.round(plane.fuel) * 6 + timeBonus;
+    const grade = gradeFor(total / maxScoreFor(route.def), judged.survivable);
     game.result = {
       headline: 'All letters home!',
       verdict: '“Every letter home, and not a rattle. Tea’s on.”',
       rating: judged.rating,
       reasons: judged.reasons,
       delivered: 8,
+      totalStops: route.rings.length,
+      routeLine: `Route ${route.def.number} · ${route.def.name} · ${route.def.weather.name} · ${plane.refit.name}`,
+      grade: grade.grade,
+      gradeTitle: grade.title,
       ringScore: route.score,
       landingScore: judged.score,
       fuelLeft: plane.fuel,
       fuelBonus: Math.round(plane.fuel) * 6,
       timeText: '4:41',
-      timeBonus: 38,
-      total: route.score + judged.score + Math.round(plane.fuel) * 6 + 38,
+      parText: `${Math.floor(route.def.parTime / 60)}:${String(route.def.parTime % 60).padStart(2, '0')}`,
+      timeBonus,
+      total,
     };
     return true;
   }

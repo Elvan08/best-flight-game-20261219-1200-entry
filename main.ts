@@ -1,4 +1,4 @@
-// DAWNPOST — Letters Over the Shattered Isles, a best-flight-game entry
+// DAWNPOST — 36 Routes Over the Shattered Isles, a best-flight-game entry
 // (Node 22, standard library only). The game is this directory's game/
 // folder: plain static files a desktop browser loads offline —
 // game/index.html plus its ES modules, no library, no network request.
@@ -6,12 +6,14 @@
 // this file to /output and writes /output/dossier.json, the summary the
 // judge reads, using the vendored make.fun library.
 //
-// The flight itself: one little mail plane, Posthorn No. 9, eight delivery
-// rings threaded over a broken dawn archipelago, a fuel tank that punishes
-// dawdling, gusts off the north-west, and a sunrise landing on the home
-// strip graded from GREASED to CRASH. Chase view over analytic island
-// terrain, lit ALT/SPD/HDG instruments, keyboard and mouse, synthesised
-// engine and chimes. Put 3 or 4 PNG or JPEG screenshots in screenshots/
+// The flight itself: one little mail plane, Posthorn No. 9, in three
+// refits, flying any of 36 catalogue mail routes (6–10 delivery rings
+// over 18 named isle stops) in six weather classes — dawn calm to storm
+// cell, sea fog to thermal lift — then a sunrise landing on the home
+// strip graded GREASED to CRASH and a postmaster grade from S to E.
+// Chase view over analytic island terrain, lit ALT/SPD/HDG instruments,
+// keyboard and mouse, synthesised engine and chimes. Put 3 or 4 PNG or
+// JPEG screenshots in screenshots/
 // (the first by name is the cover) and run it.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
@@ -35,7 +37,7 @@ const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 // are this game's own: the page, the flight model, the ring route, the
 // landing judge and the screenshot set the brief asks for. ----
 const REQUIRED_MODULES = [
-  'config.js', 'random.js', 'isles-terrain.js', 'flight-model.js',
+  'config.js', 'catalog.js', 'random.js', 'isles-terrain.js', 'flight-model.js',
   'rings-route.js', 'landing.js', 'autopilot.js', 'audio-synth.js',
   'input.js', 'render-world.js', 'render-plane.js', 'hud-instruments.js',
   'screens.js', 'shots.js', 'main.js',
@@ -74,10 +76,22 @@ function preflight(root: string): { shots: string[]; modules: number; sourceLine
       throw new Error(`dawnpost: game/src/main.js never calls ${wiring} — a system is unwired`);
     }
   }
-  const route = readFileSync(join(root, 'game', 'src', 'rings-route.js'), 'utf8');
-  const ringCount = (route.match(/note: '/g) ?? []).length;
-  if (ringCount !== 8) {
-    throw new Error(`dawnpost: the mail route holds ${ringCount} rings, the run is eight letters`);
+  // The catalogue must hold what the title promises: 18 stops, 6 weathers,
+  // 3 refits, 6 grades, and the 36-route generator loop.
+  const catalog = readFileSync(join(root, 'game', 'src', 'catalog.js'), 'utf8');
+  const counts: Array<[string, number, number]> = [
+    ['stops', (catalog.match(/note: '/g) ?? []).length, 18],
+    ['weathers', (catalog.match(/visibility:/g) ?? []).length, 6],
+    ['refits', (catalog.match(/blurb:/g) ?? []).length, 3],
+    ['grades', (catalog.match(/minRatio:/g) ?? []).length, 6],
+  ];
+  for (const [name, found, want] of counts) {
+    if (found !== want) {
+      throw new Error(`dawnpost: catalogue holds ${found} ${name}, the title promises ${want}`);
+    }
+  }
+  if (!catalog.includes('i < 36')) {
+    throw new Error('dawnpost: catalogue route generator no longer builds 36 routes');
   }
 
   const shotsDir = join(root, 'screenshots');
@@ -118,7 +132,8 @@ try {
   // One deterministic summary line — the entry, its shape, the dossier
   // size. Nothing time-varying, so two runs print the same line.
   console.log(
-    `dawnpost: ${manifest.modules} modules, ${manifest.sourceLines} source lines, ` +
+    `dawnpost: 36 routes, 18 stops, 6 weathers, 3 refits, 6 grades; ` +
+    `${manifest.modules} modules, ${manifest.sourceLines} source lines, ` +
     `${manifest.shots.length} screenshots (${manifest.shots.join(', ')}), ` +
     `dossier ${dossier.length} bytes`,
   );

@@ -1,27 +1,21 @@
-// The mail route: eight delivery rings threaded over the Shattered Isles in
-// a fixed order. Each ring hangs over a village, a lighthouse or a gap
-// between peaks, so flying the route is a tour of the whole archipelago —
-// out east past the Widow's Tooth, south over the saltmarsh, then home west
-// along the Anvil for a sunrise landing on Posthorn Isle. Only the active
-// ring counts; the next one is shown dim so the pilot can plan the turn.
+// The mail route being flown: one of the 36 catalogue routes from
+// catalog.js, threaded ring by ring over the Shattered Isles in order.
+// Route 1 is the classic eight-letter run; the other 35 tour 6–10 of the
+// 18 named stops in their own weather. Only the active ring counts; the
+// next one is shown dim so the pilot can plan the turn, and every ring
+// pays the route's score multiplier (weather and length included).
 
 import { RUN, bearingTo, wrapAngle } from './config.js';
+import { ROUTES } from './catalog.js';
 
-// x, y in metres; alt in metres; note is the address on the letter.
-export const RINGS = [
-  { x: -1700, y: -480, alt: 300, note: 'Brinewick — harbour letters' },
-  { x: -720, y: 330, alt: 395, note: 'Gullspire — the keeper’s parcel' },
-  { x: 430, y: 900, alt: 445, note: 'Ternfall gap — mind the Tooth' },
-  { x: 1620, y: 760, alt: 370, note: 'Cinder Cay — bakery order' },
-  { x: 2260, y: -260, alt: 315, note: 'Lamprey Rock — lighthouse oil' },
-  { x: 1330, y: -1080, alt: 275, note: 'Saltmarsh Holm — seed packets' },
-  { x: 60, y: -1430, alt: 255, note: 'The Anvil — smith’s invoice' },
-  { x: -1480, y: -430, alt: 205, note: 'Mothlight — last letter home' },
-];
+// The classic route's rings, kept as a named export for staging/tools.
+export const RINGS = ROUTES[0].rings;
 
-/** Fresh route state for a new run. */
-export function createRoute() {
+/** Fresh route state for a new run on a catalogue route definition. */
+export function createRoute(def = ROUTES[0]) {
   return {
+    def,
+    rings: def.rings,
     activeIndex: 0,
     delivered: 0,
     score: 0,
@@ -32,26 +26,27 @@ export function createRoute() {
 
 /** The ring the pilot must thread next, or null when the mail is done. */
 export function activeRing(route) {
-  return route.activeIndex < RINGS.length ? RINGS[route.activeIndex] : null;
+  return route.activeIndex < route.rings.length ? route.rings[route.activeIndex] : null;
 }
 
 /** The ring after the active one (drawn dim), or null. */
 export function nextRing(route) {
-  return route.activeIndex + 1 < RINGS.length ? RINGS[route.activeIndex + 1] : null;
+  return route.activeIndex + 1 < route.rings.length ? route.rings[route.activeIndex + 1] : null;
 }
 
 /** Facing of a ring: square to the route leg that arrives at it, so a
  *  pilot flying the leg sees a circle, not a slit. */
-export function ringFacing(index) {
-  const ring = RINGS[index];
-  const prev = index === 0 ? { x: -2850, y: -980 } : RINGS[index - 1];
+export function ringFacing(route, index) {
+  const rings = route.rings ?? route;
+  const ring = rings[index];
+  const prev = index === 0 ? { x: -2850, y: -980 } : rings[index - 1];
   return bearingTo(prev.x, prev.y, ring.x, ring.y);
 }
 
 /**
  * Check the plane against the active ring. A delivery counts when the plane
  * comes within the ring's radius in 3D; the score rewards threading the
- * centre. Returns the delivery record, or null.
+ * centre and pays the route multiplier. Returns the delivery record, or null.
  */
 export function checkRing(route, plane, time) {
   const ring = activeRing(route);
@@ -63,10 +58,13 @@ export function checkRing(route, plane, time) {
   if (dist > RUN.ringRadius) return null;
 
   const centrality = 1 - dist / RUN.ringRadius;
-  const points = RUN.ringScore + Math.round(centrality * RUN.centreBonus);
+  const base = RUN.ringScore + centrality * RUN.centreBonus;
+  const points = Math.round(base * (route.def?.scoreMult ?? 1));
   const delivery = {
     index: route.activeIndex,
     note: ring.note,
+    stop: ring.stop,
+    nextStop: route.rings[route.activeIndex + 1]?.stop ?? null,
     centrality,
     points,
     centred: centrality > 0.72,
@@ -94,14 +92,7 @@ export function ringGuidance(route, plane) {
   };
 }
 
-/** Total route length in metres, start to last ring to the strip. */
-export function routeLength() {
-  let total = 0;
-  let prev = { x: -2850, y: -980 };
-  for (const ring of RINGS) {
-    total += Math.hypot(ring.x - prev.x, ring.y - prev.y);
-    prev = ring;
-  }
-  total += Math.hypot(-1750 - prev.x, 0 - prev.y) + 1750;
-  return Math.round(total);
+/** Total length of a route definition in metres (catalogue figure). */
+export function routeLength(def = ROUTES[0]) {
+  return def.distance;
 }

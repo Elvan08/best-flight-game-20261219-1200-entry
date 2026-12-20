@@ -2,8 +2,8 @@
 // the archipelago is always in frame — even the title screen is the
 // Posthorn already flying the mail run on autopilot behind the lettering.
 
-import { GAME_SUBTITLE, GAME_TITLE, PALETTE, PLANE_NAME } from './config.js';
-import { RINGS } from './rings-route.js';
+import { GAME_TITLE, PALETTE, PLANE_NAME } from './config.js';
+import { CATALOGUE, fuelFor } from './catalog.js';
 import { roundRect } from './render-world.js';
 
 const FONT = 'Georgia, "Times New Roman", serif';
@@ -58,18 +58,46 @@ export function drawTitle(ctx, view) {
   centred(ctx, '✈', 0, 11 * s, `${15 * s}px ${SANS}`, '#fff3d6');
   ctx.restore();
 
-  centred(ctx, GAME_TITLE, cx, height * 0.222, `800 ${80 * s}px ${FONT}`, '#fff3d6');
-  centred(ctx, GAME_SUBTITLE, cx, height * 0.295, `italic 600 ${29 * s}px ${FONT}`, PALETTE.skyGlow);
+  centred(ctx, GAME_TITLE, cx, height * 0.215, `800 ${80 * s}px ${FONT}`, '#fff3d6');
+  centred(ctx, `${CATALOGUE.routes} Routes Over the Shattered Isles`, cx, height * 0.288,
+    `italic 600 ${29 * s}px ${FONT}`, PALETTE.skyGlow);
+  // The catalogue strip: every number is a real, flyable thing in
+  // catalog.js — routes, stops, weather classes, refits, grades.
   centred(
     ctx,
-    `Thread ${RINGS.length} delivery rings over the isles, mind the fuel and the gusts,`,
-    cx, height * 0.343, `600 ${19 * s}px ${SANS}`, '#ffe9c4',
+    `${CATALOGUE.routes} ROUTES · ${CATALOGUE.stops} ISLE STOPS · ${CATALOGUE.weathers} WEATHERS · `
+    + `${CATALOGUE.refits} REFITS · ${CATALOGUE.grades} POSTMASTER GRADES`,
+    cx, height * 0.332, `800 ${19 * s}px ${SANS}`, '#ffe9c4',
   );
   centred(
     ctx,
-    `then land ${PLANE_NAME} on the home strip into the sunrise.`,
-    cx, height * 0.373, `600 ${19 * s}px ${SANS}`, '#ffe9c4',
+    `Thread the delivery rings, mind the fuel and the weather, then land ${PLANE_NAME} into the sunrise.`,
+    cx, height * 0.363, `600 ${18 * s}px ${SANS}`, '#ffe9c4',
   );
+
+  // Selection card: the route/refit Q/E/F will fly, with its real numbers.
+  const { def, refit } = view.selection;
+  const par = `${Math.floor(def.parTime / 60)}:${String(def.parTime % 60).padStart(2, '0')}`;
+  const selW = 700 * s;
+  const selH = 92 * s;
+  const selX = cx - selW / 2;
+  const selY = height * 0.572;
+  roundRect(ctx, selX, selY, selW, selH, 14 * s);
+  ctx.fillStyle = 'rgba(10, 18, 30, 0.72)';
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.ringActive;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  centred(ctx, `◀ Q   ROUTE ${def.number}/${CATALOGUE.routes} — ${def.name.toUpperCase()}   E ▶`,
+    cx, selY + 24 * s, `800 ${20 * s}px ${SANS}`, PALETTE.ringActive);
+  centred(
+    ctx,
+    `${def.rings.length} letters · ${(def.distance / 1000).toFixed(1)} km · ${def.weather.name} · `
+    + `par ${par} · fuel ${fuelFor(def, refit)} · score ×${def.scoreMult.toFixed(2)}`,
+    cx, selY + 52 * s, `700 ${17.5 * s}px ${SANS}`, PALETTE.hudText,
+  );
+  centred(ctx, `F  REFIT: ${refit.name} — ${refit.blurb}`,
+    cx, selY + 76 * s, `700 ${16.5 * s}px ${SANS}`, PALETTE.hudDim);
 
   // Controls card, low and translucent so the plane and the first ring
   // stay in frame above it — the title screen is a flight, not a menu.
@@ -152,7 +180,7 @@ export function drawEnd(ctx, view) {
   const cardCx = cardX + cardW / 2;
   centred(ctx, 'DAWN POST — RUN COMPLETE', cardCx, cardY + 50 * s, `800 ${18 * s}px ${SANS}`, '#8a6538');
   centred(ctx, result.headline, cardCx, cardY + 96 * s, `800 ${41 * s}px ${FONT}`, '#33302e');
-  centred(ctx, result.verdict, cardCx, cardY + 138 * s, `italic 600 ${19 * s}px ${FONT}`, '#6b5a44');
+  centred(ctx, result.verdict, cardCx + 34 * s, cardY + 140 * s, `italic 600 ${18 * s}px ${FONT}`, '#6b5a44');
 
   // Rating stamp, rotated like a hand stamp, clear of the headline.
   ctx.save();
@@ -167,15 +195,16 @@ export function drawEnd(ctx, view) {
   centred(ctx, result.rating, 0, 1, `800 ${result.rating.length > 8 ? 24 : 30}px ${SANS}`, stampColour);
   ctx.restore();
 
+  centred(ctx, result.routeLine, cardCx, cardY + 166 * s, `700 ${15.5 * s}px ${SANS}`, '#8a6538');
   const rows = [
-    ['Letters delivered', `${result.delivered} / ${RINGS.length}`],
+    ['Letters delivered', `${result.delivered} / ${result.totalStops}`],
     ['Ring score', String(result.ringScore)],
     ['Landing', `${result.landingScore}  (${result.rating.toLowerCase()})`],
     ['Fuel remaining', `${Math.ceil(result.fuelLeft)}  (+${result.fuelBonus})`],
-    ['Time', `${result.timeText}  (+${result.timeBonus})`],
+    ['Time (par ' + result.parText + ')', `${result.timeText}  (+${result.timeBonus})`],
   ];
   rows.forEach(([name, val], i) => {
-    const y = cardY + (188 + i * 36) * s;
+    const y = cardY + (198 + i * 33) * s;
     ctx.font = `600 ${19 * s}px ${SANS}`;
     ctx.fillStyle = '#5a4c3c';
     ctx.textAlign = 'left';
@@ -193,11 +222,26 @@ export function drawEnd(ctx, view) {
     ctx.stroke();
   });
 
-  centred(ctx, `TOTAL  ${result.total}`, cardCx, cardY + 378 * s, `800 ${33 * s}px ${SANS}`, '#33302e');
+  centred(ctx, `TOTAL  ${result.total}`, cardCx - 70 * s, cardY + 378 * s, `800 ${33 * s}px ${SANS}`, '#33302e');
   centred(ctx, result.reasons.join('  ·  '), cardCx, cardY + 414 * s, `600 ${14.5 * s}px ${SANS}`, '#6b5a44');
+  // Postmaster grade seal, top-left of the panel: S–E from catalog.js.
+  ctx.save();
+  ctx.translate(cardX + 74 * s, cardY + 84 * s);
+  ctx.rotate(-0.1);
+  ctx.beginPath();
+  ctx.arc(0, 0, 40 * s, 0, Math.PI * 2);
+  ctx.fillStyle = result.grade === 'S' || result.grade === 'A' ? '#c23b2e' : '#8a6538';
+  ctx.fill();
+  ctx.strokeStyle = '#fff3d6';
+  ctx.lineWidth = 2.4 * s;
+  ctx.stroke();
+  centred(ctx, result.grade, 0, -4 * s, `800 ${40 * s}px ${FONT}`, '#fff3d6');
+  centred(ctx, 'GRADE', 0, 24 * s, `800 ${11 * s}px ${SANS}`, '#fff3d6');
+  ctx.restore();
+  centred(ctx, result.gradeTitle, cardX + 74 * s, cardY + 140 * s, `italic 700 ${12.5 * s}px ${FONT}`, '#8a6538');
 
   if (Math.sin(time * 3.4) > -0.35) {
-    centred(ctx, 'PRESS ENTER TO FLY TOMORROW’S POST', cx, cardY + cardH + 34 * s,
+    centred(ctx, 'Q/E ROUTE · F REFIT · ENTER TO FLY TOMORROW’S POST', cx, cardY + cardH + 34 * s,
       `800 ${20 * s}px ${SANS}`, PALETTE.ringActive);
   }
 }

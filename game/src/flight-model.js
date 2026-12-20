@@ -6,11 +6,17 @@
 // proof all step this exact code.
 
 import { FLIGHT, WORLD, clamp, headingVector, rightVector, wrapAngle } from './config.js';
+import { REFITS, WEATHERS } from './catalog.js';
 import { heightAt, onRunway } from './isles-terrain.js';
 
-/** A fresh plane, airborne on the mail run west of Brinewick at first light. */
-export function createPlane() {
+/**
+ * A fresh plane, airborne west of the isles at first light, in the chosen
+ * refit (catalog.js) with the route's fuel load. The refit object rides
+ * on the state so stepPlane flies its real thrust/drag/burn/handling.
+ */
+export function createPlane(refit = REFITS[0], fuel = refit.tank) {
   return {
+    refit,
     x: -2850,
     y: -980,
     alt: 335,
@@ -19,7 +25,8 @@ export function createPlane() {
     roll: 0,
     speed: FLIGHT.startSpeed,
     throttle: 0.68,
-    fuel: FLIGHT.fuelTank,
+    fuel,
+    fuelMax: fuel,
     gearDown: false,
     verticalSpeed: 0,
     stalled: false,
@@ -34,18 +41,21 @@ export function createPlane() {
  * that builds and dies every half minute. Returns a wind vector (m/s the
  * air itself is moving) and its strength for the HUD needle.
  */
-export function windAt(time, seed) {
+export function windAt(time, seed, weather = WEATHERS[1]) {
   const phase = (seed % 628) / 100;
   const swell = Math.sin(time * 0.11 + phase) * 0.6 + Math.sin(time * 0.043 + phase * 2) * 0.4;
   const gust = Math.max(0, Math.sin(time * 0.21 + phase * 3)) ** 3;
-  // Wind blows mostly out of the north-west, across the route.
-  const strength = (0.35 + Math.abs(swell) * 0.45 + gust * 0.85) * FLIGHT.gustStrength;
+  // Wind blows mostly out of the north-west, across the route; the route's
+  // weather class scales the steady push and the gust peaks separately,
+  // so a Storm Cell shoves roughly twice as hard as the classic crosswind.
+  const strength = (0.35 + Math.abs(swell) * 0.45) * FLIGHT.gustStrength * weather.wind
+    + gust * 0.85 * FLIGHT.gustStrength * weather.gust;
   const dir = (-38 + swell * 22) * (Math.PI / 180); // direction air moves towards
   return {
     x: Math.sin(dir) * strength,
     y: Math.cos(dir) * strength,
     strength,
-    gusting: gust > 0.45,
+    gusting: gust * weather.gust > 0.5,
   };
 }
 
@@ -53,24 +63,27 @@ export function windAt(time, seed) {
  * Advance the plane one step.
  * input: { pitch: -1..1 (positive = nose up), roll: -1..1 (positive = bank
  * right), throttleDelta: -1..1, gearToggle: bool }
- * env: { isles, seed }
+ * env: { isles, seed, weather } — weather is the route's catalogue class.
  * Returns events that happened this step: 'stall-start', 'touchdown',
  * 'crash', 'fuel-empty'. Touchdown/crash details are attached to the state
  * as plane.touchdown for landing.js to judge.
  */
 export function stepPlane(plane, input, dt, env) {
   const events = [];
+  const refit = plane.refit ?? REFITS[0];
+  const weather = env.weather ?? WEATHERS[1];
   plane.time += dt;
-  const wind = windAt(plane.time, env.seed);
+  const wind = windAt(plane.time, env.seed, weather);
   plane.wind = wind;
+  plane.weather = weather;
 
   if (input.gearToggle && !plane.onGround) plane.gearDown = !plane.gearDown;
 
   // --- controls chase the stick, they do not snap to it ---
   const pitchTarget = clamp(input.pitch, -1, 1) * FLIGHT.maxPitch;
   const rollTarget = clamp(input.roll, -1, 1) * FLIGHT.maxRoll;
-  plane.pitch += clamp(pitchTarget - plane.pitch, -FLIGHT.pitchRate * dt, FLIGHT.pitchRate * dt);
-  plane.roll += clamp(rollTarget - plane.roll, -FLIGHT.rollRate * dt, FLIGHT.rollRate * dt);
+  plane.pitch += clamp(pitchTarget - plane.pitch, -refit.pitchRate * dt, refit.pitchRate * dt);
+  plane.roll += clamp(rollTarget - plane.roll, -refit.rollRate * dt, refit.rollRate * dt);
   plane.throttle = clamp(plane.throttle + input.throttleDelta * FLIGHT.throttleRate * dt, 0, 1);
   if (plane.fuel <= 0) {
     if (plane.throttle > 0) events.push('fuel-empty');
@@ -79,15 +92,15 @@ export function stepPlane(plane, input, dt, env) {
 
   // --- stall: slow and nose-high, the wing gives up and the nose drops ---
   const wasStalled = plane.stalled;
-  plane.stalled = !plane.onGround && plane.speed < FLIGHT.stallSpeed && plane.pitch > 0.06;
+  plane.stalled = !plane.onGround && plane.speed < refit.stallSpeed && plane.pitch > 0.06;
   if (plane.stalled && !wasStalled) events.push('stall-start');
   const effectivePitch = plane.stalled ? Math.min(plane.pitch, -0.12) : plane.pitch;
 
   // --- speed: thrust minus drag minus the gravity bill for climbing ---
-  const thrust = plane.throttle * FLIGHT.thrustAccel;
-  const drag = FLIGHT.dragK * plane.speed * plane.speed + (plane.gearDown ? FLIGHT.gearDrag : 0);
+  const thrust = plane.throttle * refit.thrust;
+  const drag = refit.dragK * plane.speed * plane.speed + (plane.gearDown ? FLIGHT.gearDrag : 0);
   const gravityBill = Math.sin(effectivePitch) * FLIGHT.gravityPitch;
-  plane.speed = clamp(plane.speed + (thrust - drag - gravityBill) * dt, FLIGHT.minSpeed, FLIGHT.maxSpeed);
+  plane.speed = clamp(plane.speed + (thrust - drag - gravityBill) * dt, FLIGHT.minSpeed, refit.maxSpeed);
 
   // --- turn: bank is what turns an aeroplane ---
   if (!plane.onGround) {
@@ -101,6 +114,15 @@ export function stepPlane(plane, input, dt, env) {
   // --- climb: pitch and speed make altitude, slow flight sinks ---
   const sink = FLIGHT.sinkRate * clamp(FLIGHT.cruiseSpeed / Math.max(plane.speed, 12), 0.7, 2.6);
   let climb = Math.sin(effectivePitch) * plane.speed - sink;
+  // Dawn Thermal weather: columns of rising air over the warming isles
+  // lift the plane in slow swells — free altitude, if you ride it.
+  if (weather.thermal > 0 && !plane.onGround) {
+    const lift = 0.5 + 0.5 * Math.sin(plane.time * 0.45 + plane.x / 850 + plane.y / 1100);
+    climb += weather.thermal * lift;
+    plane.thermalLift = weather.thermal * lift;
+  } else {
+    plane.thermalLift = 0;
+  }
   if (plane.stalled) climb -= 7.5;
   if (plane.alt > WORLD.ceiling && climb > 0) climb *= 0.25;
   plane.verticalSpeed = plane.onGround ? 0 : climb;
@@ -118,7 +140,7 @@ export function stepPlane(plane, input, dt, env) {
 
   // --- fuel and propeller ---
   if (plane.fuel > 0) {
-    plane.fuel = Math.max(0, plane.fuel - Math.pow(plane.throttle, 1.5) * FLIGHT.fuelBurn * dt);
+    plane.fuel = Math.max(0, plane.fuel - Math.pow(plane.throttle, 1.5) * refit.fuelBurn * dt);
   }
   plane.propAngle = (plane.propAngle + dt * (4 + plane.throttle * 46)) % (Math.PI * 2);
 
